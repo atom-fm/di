@@ -21,6 +21,49 @@ use PHPUnit\Framework\TestCase;
 
 final class InjectorTest extends TestCase
 {
+    public function testProvidedLookupSkipsAutowiringButHonorsTypeFactories(): void
+    {
+        $injector = new Injector();
+        self::assertNull($injector->getIfProvided(DiRequestState::class));
+        self::assertInstanceOf(DiRequestState::class, $injector->get(DiRequestState::class));
+
+        $state = new DiRequestState();
+        $injector->addTypeFactory(TypeFactory::match(
+            static fn(TypeInfo $type): bool => $type->name === DiRequestState::class,
+            static fn(): DiRequestState => $state
+        ));
+        self::assertSame($state, $injector->getIfProvided(DiRequestState::class));
+    }
+
+    public function testConstructorPlanResolvesEachContextAndExplicitOverride(): void
+    {
+        $injector = new Injector();
+        $override = new DiRequestState();
+        foreach ([new InjectionContext(), new InjectionContext()] as $context) {
+            $state = new DiRequestState();
+            $context->set(DiRequestState::class, $state);
+            $controller = $injector->instantiate(DiController::class, context: $context);
+            self::assertSame($state, $controller->state);
+            $explicit = $injector->instantiate(DiController::class, ["state" => $override], $context);
+            self::assertSame($override, $explicit->state);
+        }
+    }
+
+    public function testConstructorPlanReadsCurrentBindingsAndCreatesFreshDefaults(): void
+    {
+        $bindings = new Bindings();
+        $injector = new Injector($bindings);
+        foreach (["first", "second"] as $value) {
+            $bindings->setProvider(Provider::value("config", [$value]));
+            self::assertSame([$value], $injector->get(DiConfiguredService::class)->config);
+        }
+
+        $first = $injector->instantiate(DiDefaultObject::class);
+        $second = $injector->instantiate(DiDefaultObject::class);
+        self::assertNotSame($first->value, $second->value);
+        self::assertNull($injector->instantiate(DiDefaultObject::class, ["value" => null])->value);
+    }
+
     #[TestWith([ProviderLifetime::Singleton])]
     #[TestWith([ProviderLifetime::Scoped])]
     #[TestWith([ProviderLifetime::Transient])]
@@ -532,5 +575,12 @@ final readonly class DiController
     public function handle(DiRequestState $state): DiRequestState
     {
         return $state;
+    }
+}
+
+final readonly class DiDefaultObject
+{
+    public function __construct(public ?object $value = new DiRequestState())
+    {
     }
 }
